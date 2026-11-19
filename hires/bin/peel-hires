@@ -574,7 +574,10 @@ cmd_apple_update() {
   # whole set to Apple. Android repeats the check against the installed app on update.
   local cert; cert=$(keytool -printcert -jarfile "$dir/config.x86_64.apk" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | head -1)
   [ "$cert" = "$APPLE_CERT_SHA256" ] || die "Apple Music $want is not signed by Apple (got '${cert:-none}'); refusing to install"
-  A install-multiple -r "$dir/$APPLE.apk" "$dir/config.x86_64.apk" "$dir/config.xhdpi.apk" >/dev/null || die "installing Apple Music $want failed"
+  # The density split differs between versions (5.0.1 ships only config.mdpi.apk): xhdpi when the
+  # package has it, otherwise the one it has.
+  local density; density=$(ls "$dir/config.xhdpi.apk" 2>/dev/null || ls "$dir"/config.*dpi.apk 2>/dev/null | head -1)
+  A install-multiple -r "$dir/$APPLE.apk" "$dir/config.x86_64.apk" ${density:+"$density"} >/dev/null || die "installing Apple Music $want failed"
   rm -rf "$dir"
   # The controller loaded the old APK's classes. Peel's host starts a new one when it reconnects.
   stop_controller
