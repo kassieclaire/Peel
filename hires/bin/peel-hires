@@ -397,7 +397,7 @@ host_versions() { { waydroid --version; lxc-start --version; uname -r; } 2>/dev/
 build_sources() {
   echo "$HIRES/manifest.conf" "$HIRES/android/audio_policy_configuration.xml" "$HIRES/android/audio_hw.c" \
     "$HIRES/android/build-hal.sh" "$HIRES/android/control/RateServe.java" "$HIRES/android/overlay/AndroidManifest.xml" \
-    "$HIRES/android/overlay/res/values/config.xml" "$ROOT_HELPER"
+    "$HIRES/android/overlay/res/values/config.xml" "$HIRES/android/zipalign.py" "$ROOT_HELPER"
 }
 # A missing or unreadable file hashes differently from its content, so it never matches by mistake.
 inputs_hash() {
@@ -426,7 +426,7 @@ AAPT2_VERSION=9.4.1-15978811
 AAPT2_SHA256=f5bebd466ecf14d341fd465f2756a16d86052f29eb4532003d5ff7bcffd08de5
 build_overlay() {  # prints the path of the overlay APK for the current source
   local src="$HIRES/android/overlay" h out work="$CACHE/overlay-work" aapt2="$CACHE/bin/aapt2-$AAPT2_VERSION"
-  h=$( (cd "$src" && find . -type f | LC_ALL=C sort | xargs sha256sum; echo "$AAPT2_VERSION") | sha256sum | cut -c1-12)
+  h=$( (cd "$src" && find . -type f | LC_ALL=C sort | xargs sha256sum; sha256sum < "$HIRES/android/zipalign.py"; echo "$AAPT2_VERSION") | sha256sum | cut -c1-12)
   out="$CACHE/overlay/$h"
   [ -f "$out/peel-overlay.apk" ] && { echo "$out/peel-overlay.apk"; return 0; }
   log "building the framework overlay"
@@ -454,6 +454,12 @@ build_overlay() {  # prints the path of the overlay APK for the current source
     die "compiling the overlay failed"
   java -m jdk.jartool/sun.security.tools.jarsigner.Main -keystore "$work/key.p12" -storepass peel-overlay -sigalg SHA256withRSA -digestalg SHA-256 \
     "$out.part/peel-overlay.apk" peel >/dev/null 2>&1 || die "signing the overlay failed (needs the JDK's jdk.jartool module)"
+  # jarsigner writes META-INF/ first, which moves resources.arsc off its 4-byte boundary. Android
+  # then copies the overlay's resource table instead of mapping it, and because every app loads the
+  # framework's overlays, it refuses to install any app that targets Android 11 or later (-124,
+  # "requires the resources.arsc of installed APKs to be stored uncompressed and aligned"), Apple
+  # Music included.
+  python3 -I "$HIRES/android/zipalign.py" "$out.part/peel-overlay.apk" || die "aligning the overlay failed"
   rm -f "$out.part/res.zip"; rm -rf "$out"; mv "$out.part" "$out"
   echo "$out/peel-overlay.apk"
 }
