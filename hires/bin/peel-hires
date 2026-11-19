@@ -558,7 +558,8 @@ apkeep() {
 
 # Empty when Apple Music is missing or adb fails; under pipefail a failure would end the script silently.
 apple_installed_version() { { A shell dumpsys package "$APPLE" 2>/dev/null || true; } | sed -n 's/^ *versionName=//p' | head -1 | tr -d '\r'; }
-apple_latest_version() { apkeep -l -a "$APPLE" -d apk-pure -o arch=x86_64 2>/dev/null | tail -1 | tr ',' '\n' | sed 's/^[ |]*//' | grep . | tail -1; }
+# The newest stable version. APKPure lists betas too, last (5.1.0-beta after 5.0.1 in November 2026).
+apple_latest_version() { apkeep -l -a "$APPLE" -d apk-pure -o arch=x86_64 2>/dev/null | tail -1 | tr ',' '\n' | sed 's/^[ |]*//' | grep . | grep -v -- '-beta$' | tail -1; }
 
 cmd_apple_update() {
   adb_connect || die "Android is not running"
