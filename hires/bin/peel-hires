@@ -3,6 +3,9 @@
 # Root work goes through the root-owned helper that `install.sh` sets up; everything here runs
 # as the user. Run `peel-hires help` for the commands.
 set -euo pipefail
+# Under pipefail, "cmd | grep -q" fails when grep -q exits at its first match while cmd is still
+# writing: cmd dies of SIGPIPE (141) and the pipeline reports that. grep_q reads all its input.
+grep_q() { grep "$@" >/dev/null; }
 export LC_ALL=C
 
 HIRES=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -76,7 +79,7 @@ authorize_adb() {
 }
 adb_unauthorized() {
   local t; t=$(adb_target) || return 1
-  timeout 5 adb devices 2>/dev/null 7>&- 9>&- | grep -q "^$t[[:space:]]*unauthorized"
+  timeout 5 adb devices 2>/dev/null 7>&- 9>&- | grep_q "^$t[[:space:]]*unauthorized"
 }
 
 # Whether Android's adb port takes a TCP connection. A plain connection leaves no state behind,
@@ -112,20 +115,20 @@ wait_boot() {  # waits up to BOOT_TIMEOUT seconds (default 180) for Android to f
 apple_playing() {  # true when Apple Music plays in Android or in Peel's web engine
   # An Android in standby plays nothing, and adb would only wait for it until its timeouts.
   if ! android_frozen && adb_target >/dev/null 2>&1 && adb_connect; then
-    A shell dumpsys media_session 2>/dev/null | grep -A20 "package=$APPLE" | grep -q "state=PlaybackState {state=3" && return 0
+    A shell dumpsys media_session 2>/dev/null | grep -A20 "package=$APPLE" | grep_q "state=PlaybackState {state=3" && return 0
   fi
   local key="${XDG_CONFIG_HOME:-$HOME/.config}/peel-engine/key.json"
   if [ -f "$key" ]; then
     local port k
     port=$(json_get "$key" '["port"]' 2>/dev/null) && k=$(json_get "$key" '["key"]' 2>/dev/null) &&
-      curl -s -m 3 -H "x-peel-key: $k" "localhost:$port/state" | grep -q '"state":"playing"' && return 0
+      curl -s -m 3 -H "x-peel-key: $k" "localhost:$port/state" | grep_q '"state":"playing"' && return 0
   fi
   return 1
 }
 
 # --- Session: Waydroid on an invisible display, or visible for signing in --------------------
 
-session_running() { waydroid status 2>/dev/null | grep -q '^Session:\s*RUNNING'; }
+session_running() { waydroid status 2>/dev/null | grep_q '^Session:\s*RUNNING'; }
 
 # --- Standby: Android frozen between uses ----------------------------------------------------
 
@@ -135,7 +138,7 @@ session_running() { waydroid status 2>/dev/null | grep -q '^Session:\s*RUNNING';
 # treats it as not playing without asking it. Waydroid's session stays RUNNING meanwhile, and
 # `waydroid status` shows the container as FROZEN.
 STANDBY=$STATE/standby  # when standby began, in seconds since 1970
-android_frozen() { waydroid status 2>/dev/null | grep -q '^Container:\s*FROZEN'; }
+android_frozen() { waydroid status 2>/dev/null | grep_q '^Container:\s*FROZEN'; }
 # Waydroid's container service freezes and wakes the container for the user, without root.
 container_call() {
   timeout 10 busctl --system call id.waydro.Container /ContainerManager id.waydro.ContainerManager "$1" >/dev/null 2>&1 7>&- 9>&-
@@ -227,7 +230,7 @@ cmd_session() {
         # Right after a container restart Android sometimes boots without its network, so adb
         # can't reach it. One session restart fixes that; a release that really fails to boot
         # still fails the second time.
-        root probe 2>/dev/null | grep -q '^boot_completed=1$' || die "Android did not finish booting"
+        root probe 2>/dev/null | grep_q '^boot_completed=1$' || die "Android did not finish booting"
         # adb may not report an unknown key as unauthorized, so the key is added in any case.
         authorize_adb || true
         if BOOT_TIMEOUT=20 wait_boot; then apply_android_settings; log "session running ($mode)"; return 0; fi
@@ -508,7 +511,7 @@ settle_container() {  # waits until the restarted container and its network are 
   local i
   ADB_TARGET=
   for i in $(seq 30); do
-    waydroid status 2>/dev/null | grep -q '^Container:\s*\(RUNNING\|STOPPED\)' && pgrep -x dnsmasq >/dev/null && break
+    waydroid status 2>/dev/null | grep_q '^Container:\s*\(RUNNING\|STOPPED\)' && pgrep -x dnsmasq >/dev/null && break
     sleep 1
   done
   sleep 2
@@ -694,7 +697,7 @@ cmd_signin() {
   A shell monkey -p "$APPLE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
   local i
   for i in $(seq 300); do
-    root probe 2>/dev/null | grep -q '^apple_subscription=1$' && { log "signed in"; cmd_session start; return 0; }
+    root probe 2>/dev/null | grep_q '^apple_subscription=1$' && { log "signed in"; cmd_session start; return 0; }
     sleep 2
   done
   die "not signed in after 10 minutes; the window stays open"
@@ -723,7 +726,7 @@ t_props() {
   ! A shell pidof zygote >/dev/null 2>&1 || { echo "the 32-bit zygote is running"; return 1; }
 }
 t_driver() {
-  A logcat -d -b all 2>/dev/null | grep -q "adev_open_output_stream selects channels=2 rate=$TEST_RATE format=14" ||
+  A logcat -d -b all 2>/dev/null | grep_q "adev_open_output_stream selects channels=2 rate=$TEST_RATE format=14" ||
     { echo "the audio driver never opened $TEST_RATE Hz float"; return 1; }
 }
 t_bitperfect() {
@@ -805,7 +808,7 @@ json.dump({"release": rid, "pass": all(t["pass"] for t in tests), "tests": tests
 EOF
   ln -sf "$report" "$STATE/reports/last.json"
   log "report: $report"
-  json_get "$report" '["pass"]' | grep -q True
+  json_get "$report" '["pass"]' | grep_q True
 }
 
 # --- The update loop --------------------------------------------------------------------------
@@ -827,7 +830,7 @@ preflight() {
   done
   [ -x /usr/bin/weston ] || missing+=(/usr/bin/weston)
   if command -v java >/dev/null && ! java -m jdk.compiler/com.sun.tools.javac.Main -version >/dev/null 2>&1; then missing+=("a JDK 17 or later with javac"); fi
-  if command -v java >/dev/null && ! java --list-modules 2>/dev/null | grep -q '^jdk\.jartool@'; then missing+=("a JDK with jarsigner (jdk.jartool)"); fi
+  if command -v java >/dev/null && ! java --list-modules 2>/dev/null | grep_q '^jdk\.jartool@'; then missing+=("a JDK with jarsigner (jdk.jartool)"); fi
   [ ${#missing[@]} = 0 ] || die "missing: ${missing[*]}. On Fedora, sudo hires/install.sh \"\$USER\" installs them. Elsewhere, install them with your distribution's packages (see hires/README.md)."
   [ -f /var/lib/waydroid/waydroid.cfg ] || die "Waydroid is not initialized. Run: sudo waydroid init -s VANILLA (sudo hires/install.sh does this)"
   systemctl -q is-active waydroid-container || die "Waydroid's container is not running. Run: sudo systemctl enable --now waydroid-container"
@@ -850,8 +853,8 @@ cmd_setup() {
   # Confirmed once Android boots on it, so a failed sign-in later still leaves a fallback.
   [ "$id" = "$cur" ] || cmd_activate "$id" --force
   cmd_apple_update
-  if ! root probe 2>/dev/null | grep -q '^apple_subscription=1$'; then cmd_signin; fi
-  if ! root probe 2>/dev/null | grep -q '^apple_quality_wifi=HIGH_RES_LOSSLESS$'; then
+  if ! root probe 2>/dev/null | grep_q '^apple_subscription=1$'; then cmd_signin; fi
+  if ! root probe 2>/dev/null | grep_q '^apple_quality_wifi=HIGH_RES_LOSSLESS$'; then
     log "Hi-Res Lossless is not selected yet. Choose it in Apple Music under Settings > Audio Quality (peel-hires session start --visible), then run: peel-hires update --force"
     return 1
   fi
