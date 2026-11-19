@@ -694,9 +694,26 @@ EOF
 
 # --- Sign-in ---------------------------------------------------------------------------------
 
+# Releases run only the 64-bit zygote, but Waydroid's WebView is installed 32-bit first
+# (primaryCpuAbi=x86). Its sandboxed renderer then can't start ("Error connecting to zygote", from
+# attemptConnectionToSecondaryZygote), so every WebView stays blank, Apple's sign-in sheet
+# included, which spins forever. Reinstalling the same APK as an update with --abi x86_64 runs it on
+# the 64-bit zygote. The update lives in Android's data, so it outlasts switches between releases.
+webview_64bit() {
+  local abi path
+  abi=$(A shell dumpsys package com.android.webview 2>/dev/null | sed -n 's/^ *primaryCpuAbi=//p' | head -1 | tr -d '\r')
+  [ "$abi" = x86_64 ] && return 0
+  path=$(A shell pm path com.android.webview 2>/dev/null | sed -n 's/^package://p' | head -1 | tr -d '\r')
+  [ -n "$path" ] || { log "could not find Android's WebView; Apple's sign-in may not load"; return 0; }
+  log "reinstalling Android's WebView as 64-bit (releases have no 32-bit zygote)"
+  A shell pm install -r --abi x86_64 "$path" 2>&1 | grep_q '^Success' ||
+    log "could not reinstall the WebView as 64-bit; Apple's sign-in may not load"
+}
+
 cmd_signin() {
   log "Opening Apple Music for sign-in. It closes by itself once the subscription is active."
   cmd_session start --visible
+  adb_connect && webview_64bit
   waydroid prop set persist.waydroid.multi_windows true 2>/dev/null || true
   A shell monkey -p "$APPLE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
   local i
