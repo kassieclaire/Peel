@@ -715,7 +715,11 @@ cmd_signin() {
   cmd_session start --visible
   adb_connect && webview_64bit
   waydroid prop set persist.waydroid.multi_windows true 2>/dev/null || true
-  A shell monkey -p "$APPLE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  # Waydroid reads multi_windows when the session starts, so on a session that already runs the
+  # property changes nothing, and an app that monkey starts inside Android gets no window on the
+  # desktop. waydroid app launch opens it in a window either way.
+  waydroid app launch "$APPLE" >/dev/null 2>&1 ||
+    A shell monkey -p "$APPLE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
   local i
   for i in $(seq 300); do
     root probe 2>/dev/null | grep_q '^apple_subscription=1$' && { log "signed in"; cmd_session start; return 0; }
